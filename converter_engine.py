@@ -32,11 +32,78 @@ CompletionCallback = Optional[Callable[[bool], None]]
 
 AUDIO = {"mp3", "wav", "aac", "flac", "ogg", "m4a", "opus", "wma", "aiff", "ac3"}
 VIDEO = {"mp4", "mkv", "avi", "mov", "webm", "wmv", "flv", "mpeg", "mpg", "3gp", "gif", "m4v", "ts"}
-IMAGE = {"jpg", "jpeg", "png", "webp", "bmp", "tif", "tiff", "ico", "avif", "gif"}
+IMAGE = {"jpg", "jpeg", "png", "webp", "bmp", "tif", "tiff", "ico", "avif", "gif", "heic", "svg"}
 TABLE = {"csv", "tsv", "xlsx", "xls", "ods", "json"}
 STRUCTURED = {"json", "xml", "yaml", "yml"}
 ARCHIVE = {"zip", "tar", "tgz", "gz", "tar.gz", "7z", "rar"}
 DOCUMENT = {"pdf", "doc", "docx", "odt", "rtf", "txt", "md", "html", "htm", "epub", "ppt", "pptx", "odp"}
+
+CONVERSION_RULES: dict[str, set[str]] = {
+    "pdf": {"docx", "txt", "jpg", "png", "html", "svg", "tiff", "csv", "xlsx", "pptx", "json", "xml", "md"},
+    "docx": {"pdf", "txt", "html", "rtf", "odt", "md"},
+    "doc": {"pdf", "docx", "txt", "html", "rtf", "odt"},
+    "txt": {"pdf", "docx", "html", "rtf", "md", "odt"},
+    "rtf": {"pdf", "docx", "txt", "html", "odt"},
+    "odt": {"pdf", "docx", "txt", "html", "rtf"},
+    "html": {"pdf", "docx", "txt", "md", "epub"},
+    "htm": {"pdf", "docx", "txt", "md", "epub"},
+    "md": {"pdf", "docx", "html", "txt", "epub"},
+    "epub": {"pdf", "txt", "html", "docx"},
+    "jpg": {"png", "webp", "bmp", "tiff", "gif", "ico"},
+    "jpeg": {"png", "webp", "bmp", "tiff", "gif", "ico"},
+    "png": {"jpg", "jpeg", "webp", "bmp", "tiff", "gif", "ico"},
+    "webp": {"jpg", "jpeg", "png", "bmp", "tiff", "gif"},
+    "bmp": {"jpg", "jpeg", "png", "webp", "tiff"},
+    "gif": {"jpg", "jpeg", "png", "webp", "bmp"},
+    "tiff": {"jpg", "jpeg", "png", "webp", "bmp", "gif"},
+    "tif": {"jpg", "jpeg", "png", "webp", "bmp", "gif"},
+    "svg": {"png", "jpg", "jpeg", "webp", "pdf"},
+    "ico": {"png", "jpg", "jpeg", "bmp"},
+    "heic": {"jpg", "jpeg", "png", "webp", "tiff"},
+    "avif": {"jpg", "jpeg", "png", "webp"},
+    "mp3": {"wav", "flac", "aac", "ogg", "m4a"},
+    "wav": {"mp3", "flac", "aac", "ogg", "m4a"},
+    "flac": {"mp3", "wav", "aac", "ogg", "m4a"},
+    "aac": {"mp3", "wav", "flac", "ogg", "m4a"},
+    "ogg": {"mp3", "wav", "flac", "aac", "m4a"},
+    "m4a": {"mp3", "wav", "flac", "aac", "ogg"},
+    "wma": {"mp3", "wav", "flac", "aac"},
+    "aiff": {"mp3", "wav", "flac", "aac"},
+    "mp4": {"avi", "mkv", "mov", "webm", "gif", "mp3", "wav"},
+    "avi": {"mp4", "mkv", "mov", "webm", "gif", "mp3"},
+    "mkv": {"mp4", "avi", "mov", "webm", "gif", "mp3"},
+    "mov": {"mp4", "avi", "mkv", "webm", "gif", "mp3"},
+    "webm": {"mp4", "mkv", "avi", "gif", "mp3"},
+    "flv": {"mp4", "avi", "mkv", "mov", "webm"},
+    "wmv": {"mp4", "avi", "mkv", "mov"},
+    "mpeg": {"mp4", "avi", "mkv", "mov"},
+    "mpg": {"mp4", "avi", "mkv", "mov"},
+    "xlsx": {"csv", "pdf", "html", "json", "ods", "txt"},
+    "xls": {"xlsx", "csv", "pdf", "html", "ods"},
+    "csv": {"xlsx", "pdf", "html", "json", "txt", "xml", "yaml"},
+    "ods": {"xlsx", "csv", "pdf", "html"},
+    "tsv": {"csv", "xlsx", "json", "pdf"},
+    "json": {"xml", "yaml", "csv", "txt", "html", "xlsx", "yml"},
+    "xml": {"json", "yaml", "csv", "html", "txt", "xlsx"},
+    "yaml": {"json", "xml", "txt"},
+    "yml": {"json", "xml", "txt"},
+    "toml": {"json", "yaml", "xml"},
+    "ini": {"json", "yaml", "toml"},
+    "sql": {"csv", "json"},
+    "parquet": {"csv", "json", "xlsx"},
+    "sqlite": {"csv", "json"},
+    "db": {"csv", "json"},
+    "zip": {"tar", "tar.gz", "7z"},
+    "rar": {"zip", "tar", "tar.gz", "7z"},
+    "7z": {"zip", "tar", "tar.gz"},
+    "tar": {"zip", "7z", "tar.gz"},
+    "tar.gz": {"zip", "tar", "7z"},
+    "tgz": {"zip", "tar", "7z"},
+    "gz": set(),
+    "pptx": {"pdf", "ppt", "odp", "jpg", "png"},
+    "ppt": {"pptx", "pdf", "odp", "jpg", "png"},
+    "odp": {"pptx", "pdf", "ppt", "jpg", "png"},
+}
 
 
 class ConversionError(RuntimeError):
@@ -85,22 +152,27 @@ class FullConverterEngine:
             destination.unlink()
 
         ext_in, ext_out = self._get_ext(str(source)), self._get_ext(str(destination))
+        allowed_outputs = CONVERSION_RULES.get(ext_in, set())
+        if ext_out not in allowed_outputs:
+            raise ConversionError(f"Unsupported conversion: .{ext_in} to .{ext_out}")
         self._notify(progress_callback, 0.05, "Inspecting formats...")
         try:
             # Route specialized pairs first, before general image/document families.
-            if ext_in in STRUCTURED and ext_out in (STRUCTURED | {"txt"}):
+            if ext_in in STRUCTURED and ext_out in (STRUCTURED | TABLE | {"txt", "html"}):
                 self._convert_data_struct(str(source), str(destination), ext_in, ext_out, progress_callback)
-            elif ext_in in TABLE and ext_out in (TABLE | {"html", "pdf"}):
+            elif ext_in in TABLE and ext_out in (TABLE | STRUCTURED | {"html", "pdf", "txt"}):
                 self._convert_tabular(str(source), str(destination), ext_in, ext_out, progress_callback)
             elif ext_in in ARCHIVE or ext_out in ARCHIVE:
                 self._convert_archive(str(source), str(destination), ext_in, ext_out, progress_callback)
-            elif ext_in == "pdf" and ext_out in IMAGE:
-                self._convert_pdf_to_image(str(source), str(destination), progress_callback)
+            elif ext_in == "pdf":
+                self._convert_pdf(str(source), str(destination), ext_out, progress_callback)
             elif ext_out in AUDIO:
                 self._convert_audio(str(source), str(destination), ext_out, progress_callback)
             elif ext_out in VIDEO:
                 self._convert_video(str(source), str(destination), ext_out, progress_callback)
             elif ext_in in IMAGE and ext_out in IMAGE:
+                self._convert_image(str(source), str(destination), progress_callback)
+            elif ext_in == "svg" and ext_out == "pdf":
                 self._convert_image(str(source), str(destination), progress_callback)
             elif ext_in in {"ppt", "pptx", "odp"} or ext_out in {"ppt", "pptx", "odp"}:
                 self._convert_presentation(str(source), str(destination), progress_callback)
@@ -179,10 +251,49 @@ class FullConverterEngine:
 
     def _convert_image(self, src: str, dst: str, cb: ProgressCallback) -> None:
         self._notify(cb, .3, "Converting image...")
+        ext_in = self._get_ext(src)
+        ext_out = self._get_ext(dst)
+        if ext_in == "svg":
+            try:
+                import cairosvg
+            except ImportError as exc:
+                raise ConversionError("SVG conversion requires CairoSVG.") from exc
+            if ext_out == "png":
+                cairosvg.svg2png(url=src, write_to=dst)
+            elif ext_out in {"jpg", "jpeg"}:
+                with tempfile.TemporaryDirectory(prefix="svg-convert-") as work:
+                    png_path = str(Path(work) / "page.png")
+                    cairosvg.svg2png(url=src, write_to=png_path)
+                    try:
+                        from PIL import Image
+                        with Image.open(png_path) as image:
+                            image.convert("RGB").save(dst, format="JPEG", quality=92, optimize=True)
+                    except ImportError as exc:
+                        raise ConversionError("SVG to JPG requires Pillow.") from exc
+            elif ext_out == "pdf":
+                cairosvg.svg2pdf(url=src, write_to=dst)
+            elif ext_out == "webp":
+                cairosvg.svg2png(url=src, write_to=dst)
+                try:
+                    from PIL import Image
+                    with Image.open(dst) as image:
+                        image.save(dst, format="WEBP")
+                except ImportError as exc:
+                    raise ConversionError("SVG to WEBP requires Pillow.") from exc
+            else:
+                raise ConversionError(f"Unsupported SVG output format: {ext_out}")
+            return
+
         try:
             from PIL import Image, ImageOps
         except ImportError as exc:
             raise ConversionError("Image conversion requires Pillow (pip install Pillow).") from exc
+        if ext_in in {"heic", "heif"}:
+            try:
+                from pillow_heif import register_heif_opener
+                register_heif_opener()
+            except ImportError as exc:
+                raise ConversionError("HEIC conversion requires pillow-heif.") from exc
         with Image.open(src) as original:
             image = ImageOps.exif_transpose(original)
             ext = self._get_ext(dst)
@@ -211,6 +322,99 @@ class FullConverterEngine:
             raise ConversionError("PDF contains no renderable pages.")
         pages[0].save(dst)
 
+    def _convert_pdf(self, src: str, dst: str, ext_out: str, cb: ProgressCallback) -> None:
+        self._notify(cb, .25, f"Processing PDF as {ext_out.upper()}...")
+        try:
+            import fitz
+        except ImportError as exc:
+            raise ConversionError("PDF conversion requires PyMuPDF (pip install PyMuPDF).") from exc
+
+        if ext_out == "docx":
+            try:
+                from pdf2docx import Converter
+            except ImportError as exc:
+                raise ConversionError("PDF to DOCX requires pdf2docx.") from exc
+            converter = Converter(src)
+            try:
+                converter.convert(dst)
+            finally:
+                converter.close()
+            return
+
+        with fitz.open(src) as document:
+            pages = [page.get_text("text") for page in document]
+
+        text = "\n\n".join(pages).strip()
+        if ext_out == "txt":
+            Path(dst).write_text(text + ("\n" if text else ""), encoding="utf-8")
+        elif ext_out == "md":
+            Path(dst).write_text(text + ("\n" if text else ""), encoding="utf-8")
+        elif ext_out == "html":
+            from html import escape
+            body = "".join(f"<section><pre>{escape(page)}</pre></section>" for page in pages)
+            Path(dst).write_text(
+                "<!doctype html>\n<html><head><meta charset=\"utf-8\"><title>PDF Export</title></head>"
+                f"<body>{body}</body></html>\n",
+                encoding="utf-8",
+            )
+        elif ext_out in {"jpg", "jpeg", "png", "tif", "tiff", "svg"}:
+            with fitz.open(src) as document:
+                if document.page_count == 0:
+                    raise ConversionError("PDF contains no renderable pages.")
+                page = document[0]
+                if ext_out == "svg":
+                    if not hasattr(page, "get_svg_image"):
+                        raise ConversionError("This PyMuPDF version cannot export PDF pages as SVG.")
+                    Path(dst).write_text(page.get_svg_image(), encoding="utf-8")
+                else:
+                    pixmap = page.get_pixmap(matrix=fitz.Matrix(2, 2), alpha=False)
+                    if ext_out in {"jpg", "jpeg"}:
+                        try:
+                            from PIL import Image
+                            import io
+                            data = pixmap.tobytes("png")
+                            with Image.open(io.BytesIO(data)) as image:
+                                image.convert("RGB").save(dst, format="JPEG", quality=92, optimize=True)
+                        except ImportError as exc:
+                            raise ConversionError("PDF to JPG requires Pillow.") from exc
+                    else:
+                        pixmap.save(dst)
+        elif ext_out in {"csv", "xlsx", "json", "xml", "pptx"}:
+            try:
+                import pandas as pd
+            except ImportError as exc:
+                raise ConversionError("Structured PDF export requires pandas.") from exc
+            rows = [{"page": index + 1, "text": page_text} for index, page_text in enumerate(pages)]
+            frame = pd.DataFrame(rows)
+            if ext_out == "csv":
+                frame.to_csv(dst, index=False)
+            elif ext_out == "xlsx":
+                frame.to_excel(dst, index=False)
+            elif ext_out == "json":
+                frame.to_json(dst, orient="records", indent=2, force_ascii=False)
+            elif ext_out == "xml":
+                from html import escape
+                xml_rows = "".join(
+                    f"<page><number>{row['page']}</number><text>{escape(row['text'])}</text></page>"
+                    for row in rows
+                )
+                Path(dst).write_text(f"<pdf>{xml_rows}</pdf>\n", encoding="utf-8")
+            else:
+                try:
+                    from pptx import Presentation
+                except ImportError as exc:
+                    raise ConversionError("PDF to PPTX requires python-pptx.") from exc
+                presentation = Presentation()
+                for index, page_text in enumerate(pages, start=1):
+                    slide = presentation.slides.add_slide(presentation.slide_layouts[5])
+                    title = slide.shapes.title
+                    title.text = f"Page {index}"
+                    body = slide.placeholders[1] if len(slide.placeholders) > 1 else slide.shapes.add_textbox(0, 0, 0, 0)
+                    body.text = page_text
+                presentation.save(dst)
+        else:
+            raise ConversionError(f"Unsupported PDF output format: {ext_out}")
+
     def _convert_tabular(self, src: str, dst: str, ext_in: str, ext_out: str, cb: ProgressCallback) -> None:
         self._notify(cb, .25, "Reading tabular data...")
         try:
@@ -231,6 +435,26 @@ class FullConverterEngine:
         elif ext_out in {"xlsx", "xls", "ods"}: df.to_excel(dst, index=False)
         elif ext_out == "json": df.to_json(dst, orient="records", indent=2, force_ascii=False)
         elif ext_out == "html": df.to_html(dst, index=False)
+        elif ext_out in {"yaml", "yml"}:
+            try:
+                import yaml
+            except ImportError as exc:
+                raise ConversionError("YAML conversion requires PyYAML.") from exc
+            Path(dst).write_text(
+                yaml.safe_dump(df.to_dict(orient="records"), allow_unicode=True, sort_keys=False),
+                encoding="utf-8",
+            )
+        elif ext_out == "xml":
+            try:
+                import xmltodict
+            except ImportError as exc:
+                raise ConversionError("XML conversion requires xmltodict.") from exc
+            Path(dst).write_text(
+                xmltodict.unparse({"rows": {"row": df.to_dict(orient="records")}}, pretty=True) + "\n",
+                encoding="utf-8",
+            )
+        elif ext_out == "txt":
+            Path(dst).write_text(df.to_string(index=False) + "\n", encoding="utf-8")
         elif ext_out == "pdf": self._soffice_convert(src, dst)
         else: raise ConversionError(f"Unsupported table output format: {ext_out}")
 
@@ -263,6 +487,30 @@ class FullConverterEngine:
             if not isinstance(data, dict) or len(data) != 1:
                 raise ConversionError("XML output requires a single named root element.")
             output = xmltodict.unparse(data, pretty=True) + "\n"
+        elif ext_out == "csv":
+            try:
+                import pandas as pd
+            except ImportError as exc:
+                raise ConversionError("CSV conversion requires pandas.") from exc
+            records = data if isinstance(data, list) else ([data] if isinstance(data, dict) else [])
+            pd.DataFrame(records).to_csv(dst, index=False)
+            return
+        elif ext_out == "xlsx":
+            try:
+                import pandas as pd
+            except ImportError as exc:
+                raise ConversionError("XLSX conversion requires pandas and an Excel engine.") from exc
+            records = data if isinstance(data, list) else ([data] if isinstance(data, dict) else [])
+            pd.DataFrame(records).to_excel(dst, index=False)
+            return
+        elif ext_out == "html":
+            try:
+                import pandas as pd
+            except ImportError as exc:
+                raise ConversionError("HTML conversion requires pandas.") from exc
+            records = data if isinstance(data, list) else ([data] if isinstance(data, dict) else [])
+            pd.DataFrame(records).to_html(dst, index=False)
+            return
         elif ext_out == "txt": output = str(data) + "\n"
         else: raise ConversionError(f"Unsupported structured output: {ext_out}")
         Path(dst).write_text(output, encoding="utf-8")

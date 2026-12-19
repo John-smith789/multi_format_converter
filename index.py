@@ -51,13 +51,14 @@ HISTORY_FILE = os.path.join(HISTORY_DIR, "history.json")
 # be needed (FFmpeg, Pillow, pandas, LibreOffice, Pandoc, Poppler, py7zr, rarfile).
 CATEGORY_EXTENSIONS = {
     "Document": {"pdf", "doc", "docx", "odt", "rtf", "txt", "md", "html", "htm", "epub"},
-    "Image": {"jpg", "jpeg", "png", "webp", "bmp", "tif", "tiff", "ico", "avif", "gif"},
+    "Image": {"jpg", "jpeg", "png", "webp", "bmp", "tif", "tiff", "ico", "avif", "gif", "svg", "heic"},
     "Audio": {"mp3", "wav", "aac", "flac", "ogg", "m4a", "opus", "wma", "aiff", "ac3"},
     "Video": {"mp4", "mkv", "avi", "mov", "webm", "wmv", "flv", "mpeg", "mpg", "3gp", "gif", "m4v", "ts"},
     "Archive": {"zip", "rar", "7z", "tar", "tgz", "gz"},
     "eBook": {"epub", "pdf", "txt", "html", "htm", "md", "doc", "docx", "odt", "rtf"},
     "Spreadsheet": {"xlsx", "xls", "csv", "tsv", "ods", "json"},
-    "Presentation": {"pptx", "ppt", "odp"}
+    "Presentation": {"pptx", "ppt", "odp"},
+    "Data": {"json", "xml", "yaml", "yml", "toml", "ini", "csv", "sql", "parquet", "sqlite", "db"}
 }
 
 _FORMAT_FAMILIES = {
@@ -69,24 +70,71 @@ _FORMAT_FAMILIES = {
     "STRUCTURED": {"json", "xml", "yaml", "yml"},
     "PRESENTATION": {"ppt", "pptx", "odp"},
 }
-CONVERSION_RULES = {}
-for _family, _formats in _FORMAT_FAMILIES.items():
-    for _source in _formats:
-        _targets = set(_formats) - {_source}
-        if _family == "DOCUMENT" and _source == "pdf":
-            _targets |= {"jpg", "png", "webp"}  # PDF rendering currently exports page 1.
-        if _family == "PRESENTATION":
-            _targets |= {"pdf", "docx", "ppt", "pptx", "odp"} - {_source}
-        CONVERSION_RULES.setdefault(_source.upper(), [])
-        CONVERSION_RULES[_source.upper()] = sorted(set(CONVERSION_RULES[_source.upper()]) |
-                                                   {fmt.upper() for fmt in _targets})
-
-# Archive formats can be read from ZIP/TAR/GZIP/7Z/RAR; output supports ZIP,
-# TAR/GZIP and 7Z only. The engine intentionally cannot create RAR files.
-_ARCHIVE_READ = {"zip", "rar", "7z", "tar", "tgz", "gz", "tar.gz"}
-_ARCHIVE_WRITE = {"zip", "7z", "tar", "tgz", "gz", "tar.gz"}
-for _source in _ARCHIVE_READ:
-    CONVERSION_RULES[_source.upper()] = sorted(fmt.upper() for fmt in _ARCHIVE_WRITE if fmt != _source)
+CONVERSION_RULES = {
+    "PDF": ["DOCX", "TXT", "JPG", "PNG", "HTML", "SVG", "TIFF", "CSV", "XLSX", "PPTX", "JSON", "XML", "MD"],
+    "DOCX": ["PDF", "TXT", "HTML", "RTF", "ODT", "MD"],
+    "DOC": ["PDF", "DOCX", "TXT", "HTML", "RTF", "ODT"],
+    "TXT": ["PDF", "DOCX", "HTML", "RTF", "MD", "ODT"],
+    "RTF": ["PDF", "DOCX", "TXT", "HTML", "ODT"],
+    "ODT": ["PDF", "DOCX", "TXT", "HTML", "RTF"],
+    "HTML": ["PDF", "DOCX", "TXT", "MD", "EPUB"],
+    "HTM": ["PDF", "DOCX", "TXT", "MD", "EPUB"],
+    "MD": ["PDF", "DOCX", "HTML", "TXT", "EPUB"],
+    "EPUB": ["PDF", "TXT", "HTML", "DOCX"],
+    "JPG": ["PNG", "WEBP", "BMP", "TIFF", "GIF", "ICO"],
+    "JPEG": ["PNG", "WEBP", "BMP", "TIFF", "GIF", "ICO"],
+    "PNG": ["JPG", "JPEG", "WEBP", "BMP", "TIFF", "GIF", "ICO"],
+    "WEBP": ["JPG", "JPEG", "PNG", "BMP", "TIFF", "GIF"],
+    "BMP": ["JPG", "JPEG", "PNG", "WEBP", "TIFF"],
+    "GIF": ["JPG", "JPEG", "PNG", "WEBP", "BMP"],
+    "TIFF": ["JPG", "JPEG", "PNG", "WEBP", "BMP", "GIF"],
+    "TIF": ["JPG", "JPEG", "PNG", "WEBP", "BMP", "GIF"],
+    "SVG": ["PNG", "JPG", "JPEG", "WEBP", "PDF"],
+    "ICO": ["PNG", "JPG", "JPEG", "BMP"],
+    "HEIC": ["JPG", "JPEG", "PNG", "WEBP", "TIFF"],
+    "AVIF": ["JPG", "JPEG", "PNG", "WEBP"],
+    "MP3": ["WAV", "FLAC", "AAC", "OGG", "M4A"],
+    "WAV": ["MP3", "FLAC", "AAC", "OGG", "M4A"],
+    "FLAC": ["MP3", "WAV", "AAC", "OGG", "M4A"],
+    "AAC": ["MP3", "WAV", "FLAC", "OGG", "M4A"],
+    "OGG": ["MP3", "WAV", "FLAC", "AAC", "M4A"],
+    "M4A": ["MP3", "WAV", "FLAC", "AAC", "OGG"],
+    "WMA": ["MP3", "WAV", "FLAC", "AAC"],
+    "AIFF": ["MP3", "WAV", "FLAC", "AAC"],
+    "MP4": ["AVI", "MKV", "MOV", "WEBM", "GIF", "MP3", "WAV"],
+    "AVI": ["MP4", "MKV", "MOV", "WEBM", "GIF", "MP3"],
+    "MKV": ["MP4", "AVI", "MOV", "WEBM", "GIF", "MP3"],
+    "MOV": ["MP4", "AVI", "MKV", "WEBM", "GIF", "MP3"],
+    "WEBM": ["MP4", "MKV", "AVI", "GIF", "MP3"],
+    "FLV": ["MP4", "AVI", "MKV", "MOV", "WEBM"],
+    "WMV": ["MP4", "AVI", "MKV", "MOV"],
+    "MPEG": ["MP4", "AVI", "MKV", "MOV"],
+    "MPG": ["MP4", "AVI", "MKV", "MOV"],
+    "XLSX": ["CSV", "PDF", "HTML", "JSON", "ODS", "TXT"],
+    "XLS": ["XLSX", "CSV", "PDF", "HTML", "ODS"],
+    "CSV": ["XLSX", "PDF", "HTML", "JSON", "TXT", "XML", "YAML"],
+    "ODS": ["XLSX", "CSV", "PDF", "HTML"],
+    "TSV": ["CSV", "XLSX", "JSON", "PDF"],
+    "JSON": ["XML", "YAML", "CSV", "TXT", "HTML", "XLSX"],
+    "XML": ["JSON", "YAML", "CSV", "HTML", "TXT", "XLSX"],
+    "YAML": ["JSON", "XML", "TXT"],
+    "YML": ["JSON", "XML", "TXT"],
+    "TOML": ["JSON", "YAML", "XML"],
+    "INI": ["JSON", "YAML", "TOML"],
+    "SQL": ["CSV", "JSON"],
+    "PARQUET": ["CSV", "JSON", "XLSX"],
+    "SQLITE": ["CSV", "JSON"],
+    "DB": ["CSV", "JSON"],
+    "ZIP": ["TAR", "TAR.GZ", "7Z"],
+    "RAR": ["ZIP", "TAR", "TAR.GZ", "7Z"],
+    "7Z": ["ZIP", "TAR", "TAR.GZ"],
+    "TAR": ["ZIP", "7Z", "TAR.GZ"],
+    "TAR.GZ": ["ZIP", "TAR", "7Z"],
+    "TGZ": ["ZIP", "TAR", "7Z"],
+    "PPTX": ["PDF", "PPT", "ODP", "JPG", "PNG"],
+    "PPT": ["PPTX", "PDF", "ODP", "JPG", "PNG"],
+    "ODP": ["PPTX", "PDF", "PPT", "JPG", "PNG"],
+}
 
 CAT_COLORS = {
     "All Formats": "#2563EB",
@@ -97,7 +145,8 @@ CAT_COLORS = {
     "Archive": "#EAB308",
     "eBook": "#06B6D4",
     "Spreadsheet": "#10B981",
-    "Presentation": "#7C3AED"
+    "Presentation": "#7C3AED",
+    "Data": "#F97316"
 }
 
 FILE_TYPE_ICONS = {
@@ -361,7 +410,8 @@ class ModernFileConverterUI(BoxLayout):
             ("Archive", "ZIP, RAR, 7Z, etc.", CAT_COLORS["Archive"]),
             ("eBook", "EPUB, MOBI, PDF, etc.", CAT_COLORS["eBook"]),
             ("Spreadsheet", "XLSX, CSV, etc.", CAT_COLORS["Spreadsheet"]),
-            ("Presentation", "PPTX, PPT, ODP, etc.", CAT_COLORS["Presentation"])
+            ("Presentation", "PPTX, PPT, ODP, etc.", CAT_COLORS["Presentation"]),
+            ("Data", "JSON, XML, YAML, CSV, etc.", CAT_COLORS["Data"])
         ]
 
         for idx, (name, sub_txt, col) in enumerate(items):
